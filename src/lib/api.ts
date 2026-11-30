@@ -58,6 +58,10 @@ export interface RideDetails {
   // seats_booked (csak aktív foglalásokból számított) mező ezután 0-t
   // mutatna. A funkció bevezetése előtt törölt hirdetéseknél null (KAN-37).
   cancelled_seats_snapshot?: number | null;
+  // KAN-58 (v13): a helységtárból kiválasztott települések azonosítói; a v13
+  // előtti, nem illeszthető hirdetéseknél null.
+  from_place_id?: number | null;
+  to_place_id?: number | null;
   // A célállomáshoz (to_city) tartozó, AI-kereséssel talált és cache-elt
   // fotó — célállomásonként közös, nem hirdetésenkénti adat (KAN-39, spec
   // 2.5/4.26). Amíg nincs "ready" állapotú, kész találat, a kliens a
@@ -364,12 +368,62 @@ export async function getVehicleById(id: string): Promise<Vehicle | null> {
 }
 
 // ============================================================
+// Helységtár / település-választó (KAN-58, spec 2.6, 4.29)
+// ============================================================
+
+export interface Place {
+  id: number;
+  name: string;
+  local_name: string | null;
+  country_code: string;
+  country_name: string;
+  postal_codes: string[];
+  population: number;
+}
+
+export async function searchPlaces(query: string): Promise<Place[]> {
+  const q = query.trim();
+  if (q.length < 2) return [];
+  const { data, error } = await supabase.rpc("search_places", { p_q: q, p_limit: 10 });
+  if (error) throw new Error(error.message);
+  return (data ?? []) as Place[];
+}
+
+// Magyar településnél: a lekérdezéshez illeszkedő vagy az egyetlen irányítószám.
+export function pickPostalCode(p: Place, query = ""): string | null {
+  const q = query.trim();
+  if (/^\d+$/.test(q)) {
+    const hit = p.postal_codes.find((c) => c.startsWith(q));
+    if (hit) return hit;
+  }
+  return p.postal_codes.length === 1 ? p.postal_codes[0] : null;
+}
+
+// Megjelenítés (4.29): „Gyömrő, 2230”, illetve „Bécs (Wien), Ausztria”.
+export function placeLabel(p: Place, query = ""): string {
+  if (p.country_code === "HU") {
+    const code = pickPostalCode(p, query);
+    return code ? `${p.name}, ${code}` : p.name;
+  }
+  return `${p.name}${p.local_name ? ` (${p.local_name})` : ""}, ${p.country_name}`;
+}
+
+// PostgREST or()-szűrőben az értéket idézőjelek közé tesszük, hogy a vessző,
+// zárójel stb. ne törje meg a kifejezést.
+function quoteFilterValue(v: string): string {
+  return `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+// ============================================================
 // Hirdetések keresése / részletek (KAN-4, KAN-5)
 // ============================================================
 
 export async function listAvailableRides(filters: {
-  from?: string;
-  to?: string;
+  // KAN-58: a kiválasztott település; a v13 előtti, helységtárhoz nem
+  // illeszthető hirdetések a település nevével való szöveges egyezéssel is
+  // megjelennek (4.8).
+  fromPlace?: Place | null;
+  toPlace?: Place | null;
   // BUG-05: időszak-szűrő (mindkét határ benne van a tartományban).
   dateFrom?: string;
   dateTo?: string;
@@ -388,10 +442,10 @@ export async function listAvailableRides(filters: {
 
   // BUG-06: a vezető/záró szóközöket levágjuk, és a LIKE-helyettesítő
   // karaktereket (%, _) szó szerint kezeljük.
-  const from = escapeLike(filters.from?.trim() ?? "");
-  const to = escapeLike(filters.to?.trim() ?? "");
-  if (from) query = query.ilike("from_city", `%${from}%`);
-  if (to) query = query.ilike("to_city", `%${to}%`);
+  const placeFilter = (col: "from" | "to", p: Place) =>
+    `${col}_place_id.eq.${p.id},and(${col}_place_id.is.null,${col}_city.ilike.${quoteFilterValue(`*${escapeLike(p.name)}*`)})`;
+  if (filters.fromPlace) query = query.or(placeFilter("from", filters.fromPlace));
+  if (filters.toPlace) query = query.or(placeFilter("to", filters.toPlace));
   if (filters.dateFrom) query = query.gte("ride_date", filters.dateFrom);
   if (filters.dateTo) query = query.lte("ride_date", filters.dateTo);
   if (filters.minSeats) query = query.gte("seats_available", filters.minSeats);
@@ -409,8 +463,9 @@ export async function getRideDetails(id: string): Promise<RideDetails | null> {
 
 export async function createListing(params: {
   vehicleId: string;
-  from: string;
-  to: string;
+  // KAN-58: csak a helységtárból kiválasztott település (4.29).
+  fromPlaceId: number;
+  toPlaceId: number;
   date: string;
   time: string;
   price: number;
@@ -418,8 +473,8 @@ export async function createListing(params: {
 }) {
   const { error } = await supabase.rpc("create_listing", {
     p_vehicle_id: params.vehicleId,
-    p_from_city: params.from,
-    p_to_city: params.to,
+    p_from_place_id: params.fromPlaceId,
+    p_to_place_id: params.toPlaceId,
     p_ride_date: params.date,
     p_ride_time: params.time,
     p_price_huf: params.price,

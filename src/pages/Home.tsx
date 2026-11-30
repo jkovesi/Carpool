@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Page } from "../types";
-import { RideDetails, listAvailableRides } from "../lib/api";
+import { Place, RideDetails, listAvailableRides } from "../lib/api";
 import RidePhoto from "../components/RidePhoto";
+import PlaceCombobox from "../components/PlaceCombobox";
 
 interface HomeProps {
   navigate: (page: Page) => void;
@@ -11,8 +12,12 @@ interface HomeProps {
 }
 
 export default function Home({ navigate, selectRide, isLoggedIn, currentUserId }: HomeProps) {
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  // KAN-58 (4.29): a Honnan/Hova mező település-választó; üresen hagyható.
+  const [fromPlace, setFromPlace] = useState<Place | null>(null);
+  const [toPlace, setToPlace] = useState<Place | null>(null);
+  const [fromPending, setFromPending] = useState(false);
+  const [toPending, setToPending] = useState(false);
+  const [placeHint, setPlaceHint] = useState(false);
   // BUG-05 (spec 4.8): időszakra is lehet szűrni (-tól / -ig). Ha csak az
   // egyik van megadva, nyitott a tartomány; ha mindkettő ugyanaz, egy napra szűr.
   const [dateFrom, setDateFrom] = useState("");
@@ -23,11 +28,17 @@ export default function Home({ navigate, selectRide, isLoggedIn, currentUserId }
   const [error, setError] = useState("");
 
   const search = () => {
+    // Begépelt, de ki nem választott településre nem szűrünk csendben.
+    if (fromPending || toPending) {
+      setPlaceHint(true);
+      return;
+    }
+    setPlaceHint(false);
     setLoading(true);
     setError("");
     listAvailableRides({
-      from: from || undefined,
-      to: to || undefined,
+      fromPlace,
+      toPlace,
       dateFrom: dateFrom || undefined,
       dateTo: dateTo || undefined,
       minSeats: seats ? parseInt(seats, 10) : undefined,
@@ -60,22 +71,28 @@ export default function Home({ navigate, selectRide, isLoggedIn, currentUserId }
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div>
               <label className="block text-xs font-semibold text-[#717171] mb-1 uppercase tracking-wide">Honnan</label>
-              <input
-                type="text"
-                placeholder="pl. Budapest"
-                value={from}
-                onChange={(e) => setFrom(e.target.value)}
-                className="w-full border border-[#DDDDDD] rounded-xl px-3 py-2.5 text-[#222222] text-sm font-medium focus:outline-none focus:border-[#222222] transition-colors"
+              <PlaceCombobox
+                value={fromPlace}
+                onChange={(p) => { setFromPlace(p); setPlaceHint(false); }}
+                onPendingTextChange={setFromPending}
+                placeholder="pl. Budapest vagy 1011"
+                ariaLabel="Honnan"
+                testId="search-from"
+                invalid={placeHint && fromPending}
+                inputClassName="w-full border border-[#DDDDDD] rounded-xl px-3 py-2.5 pr-8 text-[#222222] text-sm font-medium focus:outline-none focus:border-[#222222] transition-colors"
               />
             </div>
             <div>
               <label className="block text-xs font-semibold text-[#717171] mb-1 uppercase tracking-wide">Hova</label>
-              <input
-                type="text"
-                placeholder="pl. Debrecen"
-                value={to}
-                onChange={(e) => setTo(e.target.value)}
-                className="w-full border border-[#DDDDDD] rounded-xl px-3 py-2.5 text-[#222222] text-sm font-medium focus:outline-none focus:border-[#222222] transition-colors"
+              <PlaceCombobox
+                value={toPlace}
+                onChange={(p) => { setToPlace(p); setPlaceHint(false); }}
+                onPendingTextChange={setToPending}
+                placeholder="pl. Debrecen vagy Bécs"
+                ariaLabel="Hova"
+                testId="search-to"
+                invalid={placeHint && toPending}
+                inputClassName="w-full border border-[#DDDDDD] rounded-xl px-3 py-2.5 pr-8 text-[#222222] text-sm font-medium focus:outline-none focus:border-[#222222] transition-colors"
               />
             </div>
             <div>
@@ -119,6 +136,11 @@ export default function Home({ navigate, selectRide, isLoggedIn, currentUserId }
               </select>
             </div>
           </div>
+          {placeHint && (
+            <p className="mt-3 text-sm text-red-600 font-medium" data-testid="search-place-hint">
+              Válassz települést a javaslatok közül, vagy töröld a mezőt.
+            </p>
+          )}
           <div className="mt-4 flex justify-end">
             <button
               onClick={search}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Page } from "../types";
-import { Vehicle, createListing, listMyVehicles } from "../lib/api";
+import { Place, Vehicle, createListing, listMyVehicles } from "../lib/api";
+import PlaceCombobox from "../components/PlaceCombobox";
 
 interface CreateListingProps {
   navigate: (page: Page) => void;
@@ -12,14 +13,16 @@ export default function CreateListing({ navigate, goBack, backLabel }: CreateLis
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [form, setForm] = useState({
     vehicle: "",
-    from: "",
-    to: "",
     date: "",
     time: "",
     price: "",
     seats: "",
   });
   const [error, setError] = useState("");
+  // KAN-58 (4.29): induló és célállomás csak a helységtárból választható.
+  const [fromPlace, setFromPlace] = useState<Place | null>(null);
+  const [toPlace, setToPlace] = useState<Place | null>(null);
+  const [placeErrors, setPlaceErrors] = useState<{ from?: string; to?: string }>({});
   const [submitting, setSubmitting] = useState(false);
   // BUG-04 (spec 4.2): jármű választásakor a helyek száma a jármű
   // férőhelyével töltődik elő; amíg a felhasználó nem írja át, járműváltáskor
@@ -62,16 +65,20 @@ export default function CreateListing({ navigate, goBack, backLabel }: CreateLis
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    if (!form.from.trim() || !form.to.trim()) {
-      setError("Az induló és a célállomás nem lehet üres.");
-      return;
+    const pe: { from?: string; to?: string } = {};
+    if (!fromPlace) pe.from = "Válaszd ki az induló települést a javaslatok közül.";
+    if (!toPlace) pe.to = "Válaszd ki a cél települést a javaslatok közül.";
+    if (fromPlace && toPlace && fromPlace.id === toPlace.id) {
+      pe.to = "Az induló és a célállomás nem lehet ugyanaz a település.";
     }
+    setPlaceErrors(pe);
+    if (pe.from || pe.to || !fromPlace || !toPlace) return;
     setSubmitting(true);
     try {
       await createListing({
         vehicleId: form.vehicle,
-        from: form.from.trim(),
-        to: form.to.trim(),
+        fromPlaceId: fromPlace.id,
+        toPlaceId: toPlace.id,
         date: form.date,
         time: form.time,
         price: parseInt(form.price, 10),
@@ -138,25 +145,29 @@ export default function CreateListing({ navigate, goBack, backLabel }: CreateLis
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-semibold text-[#222222] mb-1.5">Induló állomás</label>
-                <input
-                  type="text"
-                  value={form.from}
-                  onChange={(e) => set("from", e.target.value)}
-                  placeholder="pl. Budapest, Keleti"
-                  required
-                  className="w-full border border-[#DDDDDD] rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-[#222222] transition-colors"
+                <PlaceCombobox
+                  value={fromPlace}
+                  onChange={(p) => { setFromPlace(p); setPlaceErrors((e) => ({ ...e, from: undefined })); }}
+                  placeholder="Kezdd el gépelni, pl. Budapest vagy 2230"
+                  ariaLabel="Induló állomás"
+                  testId="listing-from"
+                  invalid={!!placeErrors.from}
+                  inputClassName="w-full border border-[#DDDDDD] rounded-xl px-4 py-3 pr-9 text-sm focus:outline-none focus:border-[#222222] transition-colors"
                 />
+                {placeErrors.from && <p className="text-xs text-red-600 mt-1" data-testid="listing-from-error">{placeErrors.from}</p>}
               </div>
               <div>
                 <label className="block text-sm font-semibold text-[#222222] mb-1.5">Célállomás</label>
-                <input
-                  type="text"
-                  value={form.to}
-                  onChange={(e) => set("to", e.target.value)}
-                  placeholder="pl. Debrecen, Nagyállomás"
-                  required
-                  className="w-full border border-[#DDDDDD] rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-[#222222] transition-colors"
+                <PlaceCombobox
+                  value={toPlace}
+                  onChange={(p) => { setToPlace(p); setPlaceErrors((e) => ({ ...e, to: undefined })); }}
+                  placeholder="Kezdd el gépelni, pl. Debrecen vagy Bécs"
+                  ariaLabel="Célállomás"
+                  testId="listing-to"
+                  invalid={!!placeErrors.to}
+                  inputClassName="w-full border border-[#DDDDDD] rounded-xl px-4 py-3 pr-9 text-sm focus:outline-none focus:border-[#222222] transition-colors"
                 />
+                {placeErrors.to && <p className="text-xs text-red-600 mt-1" data-testid="listing-to-error">{placeErrors.to}</p>}
               </div>
             </div>
 
