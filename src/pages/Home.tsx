@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Page } from "../types";
 import { Place, RideDetails, listAvailableRides } from "../lib/api";
 import RidePhoto from "../components/RidePhoto";
@@ -24,8 +24,16 @@ export default function Home({ navigate, selectRide, isLoggedIn, currentUserId }
   const [dateTo, setDateTo] = useState("");
   const [seats, setSeats] = useState("");
   const [rides, setRides] = useState<RideDetails[]>([]);
+  // KAN-60: lapozás — a találatszám a szerver pontos számlálása, a lista
+  // oldalanként (24) töltődik, „Továbbiak betöltése” gombbal.
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
+  // A legutóbb ténylegesen lefuttatott keresés szűrői — a további oldalak
+  // ezekkel töltődnek, akkor is, ha közben a mezőket átírták.
+  const appliedFilters = useRef<Parameters<typeof listAvailableRides>[0]>({});
 
   const search = () => {
     // Begépelt, de ki nem választott településre nem szűrünk csendben.
@@ -36,16 +44,40 @@ export default function Home({ navigate, selectRide, isLoggedIn, currentUserId }
     setPlaceHint(false);
     setLoading(true);
     setError("");
-    listAvailableRides({
+    appliedFilters.current = {
       fromPlace,
       toPlace,
       dateFrom: dateFrom || undefined,
       dateTo: dateTo || undefined,
       minSeats: seats ? parseInt(seats, 10) : undefined,
-    })
-      .then(setRides)
+    };
+    listAvailableRides({ ...appliedFilters.current, page: 0 })
+      .then(({ rides: first, total: count }) => {
+        setRides(first);
+        setTotal(count);
+        setPage(0);
+      })
       .catch((err) => setError(err instanceof Error ? err.message : "Hiba történt a keresés során."))
       .finally(() => setLoading(false));
+  };
+
+  const loadMore = () => {
+    const next = page + 1;
+    setLoadingMore(true);
+    setError("");
+    listAvailableRides({ ...appliedFilters.current, page: next })
+      .then(({ rides: more, total: count }) => {
+        // Ha közben új hirdetés jelent meg, ne legyen duplikált kártya.
+        setRides((prev) => {
+          const seen = new Set(prev.map((r) => r.id));
+          return [...prev, ...more.filter((r) => !seen.has(r.id))];
+        });
+        // Ha közben fogyott a lista, a számláló kövesse a ténylegesen látott tételeket.
+        setTotal(more.length === 0 ? rides.length : count);
+        setPage(next);
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : "Hiba történt a betöltés során."))
+      .finally(() => setLoadingMore(false));
   };
 
   useEffect(() => {
@@ -156,7 +188,7 @@ export default function Home({ navigate, selectRide, isLoggedIn, currentUserId }
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
         <div className="flex items-center justify-between mb-6">
           <h2 className="text-2xl font-bold text-[#222222]">
-            {loading ? "Keresés…" : `${rides.length} elérhető út`}
+            {loading ? "Keresés…" : `${total} elérhető út`}
           </h2>
           {isLoggedIn && (
             <button
@@ -219,6 +251,22 @@ export default function Home({ navigate, selectRide, isLoggedIn, currentUserId }
             </button>
           ))}
         </div>
+
+        {!loading && rides.length < total && (
+          <div className="mt-8 flex flex-col items-center gap-2">
+            <div className="text-xs text-[#717171]" data-testid="rides-shown">
+              {rides.length} / {total} út megjelenítve
+            </div>
+            <button
+              onClick={loadMore}
+              disabled={loadingMore}
+              data-testid="rides-load-more"
+              className="text-sm font-semibold text-[#222222] border border-[#222222] px-6 py-2.5 rounded-full hover:bg-[#F7F7F7] disabled:opacity-60 transition-colors"
+            >
+              {loadingMore ? "Betöltés…" : "Továbbiak betöltése"}
+            </button>
+          </div>
+        )}
 
         {!loading && rides.length === 0 && (
           <div className="text-center py-20 text-[#717171]">

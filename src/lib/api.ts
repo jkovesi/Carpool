@@ -428,17 +428,26 @@ export async function listAvailableRides(filters: {
   dateFrom?: string;
   dateTo?: string;
   minSeats?: number;
-}): Promise<RideDetails[]> {
+  // KAN-60: lapozás (0-tól számozott oldal). A Supabase/PostgREST egy
+  // kérésre legfeljebb 1000 sort ad vissza, ezért a teljes listát soha nem
+  // kérjük le egyben; a találatszám a szerver pontos számlálásából jön.
+  page?: number;
+  pageSize?: number;
+}): Promise<{ rides: RideDetails[]; total: number }> {
+  const pageSize = filters.pageSize ?? RIDES_PAGE_SIZE;
+  const page = filters.page ?? 0;
   let query = supabase
     .from("ride_details")
-    .select("*")
+    .select("*", { count: "exact" })
     .eq("status", "active")
     // A departs_at a szerveren, Europe/Budapest időzóna szerint (DST-t is
     // helyesen kezelve) számolt UTC időbélyeg — ezért közvetlenül
     // hasonlítható a kliens "most" időpontjával, dátum-only hiba nélkül,
     // és nem számít, milyen időzónában fut a böngésző.
     .gte("departs_at", new Date().toISOString())
-    .order("ride_date", { ascending: true });
+    // KAN-60: a betelt hirdetés a szerveren szűrődik ki (spec 4.8), hogy a
+    // lapozás és a találatszám pontos legyen.
+    .gt("seats_available", 0);
 
   // BUG-06: a vezető/záró szóközöket levágjuk, és a LIKE-helyettesítő
   // karaktereket (%, _) szó szerint kezeljük.
@@ -450,10 +459,21 @@ export async function listAvailableRides(filters: {
   if (filters.dateTo) query = query.lte("ride_date", filters.dateTo);
   if (filters.minSeats) query = query.gte("seats_available", filters.minSeats);
 
-  const { data, error } = await query;
+  // Stabil sorrend a lapozáshoz: indulási időpont, azon belül azonosító.
+  query = query
+    .order("departs_at", { ascending: true })
+    .order("id", { ascending: true })
+    .range(page * pageSize, page * pageSize + pageSize - 1);
+
+  const { data, error, count } = await query;
+  // PGRST103: a kért oldal már a lista végén túl van (pl. közben lejártak
+  // hirdetések) — ez nem hiba, egyszerűen nincs több találat.
+  if (error && (error as { code?: string }).code === "PGRST103") return { rides: [], total: page * pageSize };
   if (error) throw new Error(error.message);
-  return (data ?? []).filter((r) => r.seats_available > 0);
+  return { rides: (data ?? []) as RideDetails[], total: count ?? 0 };
 }
+
+export const RIDES_PAGE_SIZE = 24;
 
 export async function getRideDetails(id: string): Promise<RideDetails | null> {
   const { data, error } = await supabase.from("ride_details").select("*").eq("id", id).single();
