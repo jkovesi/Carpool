@@ -187,9 +187,5 @@ KAN-61 (Story): fióktörlés és anonimizálás. A CASCADE törlés a másik f�
 - **Triggerek:** mind a 8 trigger engedélyezve (`O`).
 - **Teszt-Edge Function:** a `qa-concurrency` újra letiltva (410-es stub, `verify_jwt` bekapcsolva).
 - **Helyi gép:** a helyi Postgres leállítva, a böngészőben futó mérés lezárva.
-- **Ami megmaradt, jóváhagyásra vár:**
-  - a `qa` séma (`load_jobs` 347 sor, `load_results` 987 sor, segédfüggvények);
-  - a Vault `qa_load_secret` titka;
-  - 4 `qa_*` bejegyzés a migrációs naplóban (KAN-68);
-  - két régi tesztsor a fotócache-ben: `qa_szeged`, `qa_debrecen`.
+- **Végleges takarítás (2026-12-10, a felhasználó futtatta az SQL Editorban):** a `qa` séma, a Vault `qa_load_secret` titka, a `qa_szeged`/`qa_debrecen` cache-sorok és a 4 `qa_*` migrációs bejegyzés törölve. Ellenőrizve: egyik sem maradt meg. A `qa-concurrency` függvény letiltott stubként maradt (MCP-ből nem törölhető, a Dashboardon törölhető).
 - **Szándékosan megmaradt:** a Janos QA-fiók `QA_Skoda Octavia` járműve (állandó tesztfiók).
