@@ -1,0 +1,32 @@
+# Telekocsi – 3 helyi JMeter konténer, közös indulással.
+# Használat: lásd run_distributed.ps1, vagy kézzel:
+#   $env:START_AT = "2026-12-11T12:30:00Z"; docker compose up --build
+x-loadgen: &loadgen
+  build: .
+  image: carpool-jmeter:5.6.3
+  volumes:
+    - ./:/test:ro
+    - ./results/dist:/results
+  environment: &env
+    START_AT: ${START_AT:-}
+    THREADS: ${THREADS:-10}
+    LOGGED_THREADS: ${LOGGED_THREADS:-2}
+    RAMP: ${RAMP:-30}
+    DURATION: ${DURATION:-180}
+
+services:
+  local-1:
+    <<: *loadgen
+    environment:
+      <<: *env
+      LOCATION: local-1
+  local-2:
+    <<: *loadgen
+    environment:
+      <<: *env
+      LOCATION: local-2
+  local-3:
+    <<: *loadgen
+    environment:
+      <<: *env
+      LOCATION: local-3

@@ -1,0 +1,6 @@
+users.csv
+booking_users.csv
+results/
+*.jtl
+jmeter.log
+out/

@@ -1,0 +1,104 @@
+# Elosztott terheléses teszt: több GitHub-runner (különböző IP-k, Azure-adatközpontok)
+# egyszerre futtatja a qa-load-test/jmeter/carpool-load-v2.jmx teszttervet.
+# Kézzel indítható (Actions -> load-distributed -> Run workflow), vagy a
+# qa-load-test/jmeter/run_distributed.ps1 indítja a helyi konténerekkel együtt.
+name: load-distributed
+
+on:
+  workflow_dispatch:
+    inputs:
+      start_at:
+        description: "Közös indulás UTC-ben (pl. 2026-12-11T12:30:00Z); üresen azonnal"
+        required: false
+        default: ""
+      runners:
+        description: "Párhuzamos runnerek száma"
+        type: choice
+        options: ["1", "2", "3", "4", "5"]
+        default: "3"
+      threads:
+        description: "Vendég szálak runnerenként"
+        default: "10"
+      logged_threads:
+        description: "Belépett szálak runnerenként (LOAD_USERS_CSV secret kell)"
+        default: "2"
+      ramp:
+        description: "Felfutás (s)"
+        default: "30"
+      duration:
+        description: "Időtartam (s)"
+        default: "180"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: load-distributed
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      idx: ${{ steps.m.outputs.idx }}
+    steps:
+      - id: m
+        run: echo "idx=$(seq -s, 1 ${{ inputs.runners }} | sed 's/^/[/;s/$/]/')" >> "$GITHUB_OUTPUT"
+
+  load:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        idx: ${{ fromJson(needs.plan.outputs.idx) }}
+    defaults:
+      run:
+        working-directory: qa-load-test/jmeter
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Runner helye
+        run: |
+          geo=$(curl -fsS --max-time 5 https://ipinfo.io/json || echo '{}')
+          echo "$geo" | jq '{city, region, country, org}' || true
+          place=$(echo "$geo" | jq -r '[.country, .region] | map(select(. != null)) | join("-")' | tr -c 'A-Za-z0-9-' '_' | sed 's/_*$//')
+          echo "LOCATION=gha-${{ matrix.idx }}-${place:-unknown}" >> "$GITHUB_ENV"
+
+      - name: users.csv a secretből
+        env:
+          USERS_CSV_CONTENT: ${{ secrets.LOAD_USERS_CSV }}
+        run: |
+          if [ -n "$USERS_CSV_CONTENT" ]; then
+            printf '%s\n' "$USERS_CSV_CONTENT" | tr -d '\r' > users.csv
+          else
+            echo "Nincs LOAD_USERS_CSV secret, csak vendég szálak futnak."
+          fi
+
+      - name: Docker-kép
+        run: docker build -t carpool-jmeter:5.6.3 .
+
+      - name: Terhelés
+        run: |
+          mkdir -p out
+          docker run --rm \
+            -e START_AT="${{ inputs.start_at }}" \
+            -e LOCATION="$LOCATION" \
+            -e THREADS="${{ inputs.threads }}" \
+            -e LOGGED_THREADS="${{ inputs.logged_threads }}" \
+            -e RAMP="${{ inputs.ramp }}" \
+            -e DURATION="${{ inputs.duration }}" \
+            -v "$PWD":/test:ro -v "$PWD/out":/results \
+            carpool-jmeter:5.6.3
+
+      - name: Jelszavas fájl törlése
+        if: always()
+        run: rm -f users.csv
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jtl-${{ env.LOCATION }}
+          path: qa-load-test/jmeter/out/
+          retention-days: 14
