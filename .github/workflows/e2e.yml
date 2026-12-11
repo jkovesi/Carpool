@@ -7,7 +7,7 @@ on:
     branches: [main]
   pull_request:
   # A Vercel GitHub-integráció minden telepítés végén "deployment_status" eseményt küld;
-  # a tesztek a frissen telepített URL ellen futnak (előnézet és éles is).
+  # éles (Production) telepítés után a tesztek az éles domain ellen futnak.
   deployment_status:
   workflow_dispatch:
     inputs:
@@ -36,20 +36,34 @@ jobs:
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
 
   e2e:
+    # Csak a Vercel éles (Production) telepítései után fut. Az előnézeti és a
+    # telepítésenkénti egyedi URL-eket a Vercel Deployment Protection védi, és más
+    # (nem Vercel) deployment-események target_url-je GitHub-oldalra mutathat.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success')
+      (github.event_name == 'deployment_status' &&
+       github.event.deployment_status.state == 'success' &&
+       github.event.deployment_status.creator.login == 'vercel[bot]' &&
+       github.event.deployment.environment == 'Production')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       CI: "true"
-      BASE_URL: ${{ github.event.deployment_status.target_url || inputs.base_url }}
+      # Éles telepítésnél az éles domain (az nem védett), kézi indításnál a megadott URL.
+      BASE_URL: ${{ inputs.base_url || 'https://carpool-tawny.vercel.app' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+      - name: Cél-URL ellenőrzése
+        run: |
+          echo "BASE_URL=$BASE_URL"
+          case "$BASE_URL" in
+            https://*.vercel.app|https://*.vercel.app/*) ;;
+            *) echo "::error::A BASE_URL nem Vercel-cím: $BASE_URL"; exit 1 ;;
+          esac
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test --project=chromium
